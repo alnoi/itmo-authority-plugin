@@ -1,0 +1,12 @@
+{
+    "teacherSections": {
+        "AndreyTeacherCandidate": [
+            "DiscreteMath"
+        ]
+    },
+    "editorSections": {
+        "IvanStudent": [
+            "DiscreteMath"
+        ]
+    }
+}
