@@ -135,37 +135,37 @@ class SecureUniversityAuth {
             return Status::newFatal( 'secureuniversityauth-role-usernotfound' );
         }
 
-        $state = self::loadState();
         $section = self::normalizeSection( $section );
 
         if ( self::isGlobalAdmin( $actor ) ) {
-            if ( $role === 'student' ) {
-                self::removeGroups( $target, [ 'teacher', 'editor', 'globaladmin' ] );
-                self::removeAllSections( $state, $target->getName() );
-                $target->addGroup( 'student' );
-            } elseif ( $role === 'teacher' ) {
-                $target->addGroup( 'student' );
-                $target->addGroup( 'teacher' );
-                if ( $section !== '' ) {
-                    self::addSection( $state, 'teacherSections', $target->getName(), $section );
-                }
-            } elseif ( $role === 'globaladmin' ) {
-                $target->addGroup( 'student' );
-                $target->addGroup( 'globaladmin' );
-                $target->addGroup( 'sysop' );
-            } elseif ( $role === 'editor' ) {
-                if ( $section === '' ) {
-                    return Status::newFatal( 'secureuniversityauth-role-sectionrequired' );
-                }
-                $target->addGroup( 'student' );
-                $target->addGroup( 'editor' );
-                self::addSection( $state, 'editorSections', $target->getName(), $section );
-            } else {
+            if ( !in_array( $role, [ 'student', 'teacher', 'editor', 'globaladmin' ], true ) ) {
                 return Status::newFatal( 'secureuniversityauth-role-badrole' );
             }
+            if ( $role === 'editor' && $section === '' ) {
+                return Status::newFatal( 'secureuniversityauth-role-sectionrequired' );
+            }
 
-            self::saveState( $state );
-            return Status::newGood();
+            $status = self::updateState( function ( array $state ) use ( $target, $role, $section ) {
+                if ( $role === 'student' ) {
+                    self::removeAllSections( $state, $target->getName() );
+                } elseif ( $role === 'teacher' ) {
+                    if ( $section !== '' ) {
+                        self::addSection( $state, 'teacherSections', $target->getName(), $section );
+                    }
+                } elseif ( $role === 'editor' ) {
+                    self::addSection( $state, 'editorSections', $target->getName(), $section );
+                }
+
+                return [
+                    'status' => Status::newGood(),
+                    'data' => $state,
+                ];
+            } );
+            if ( $status->isOK() ) {
+                self::applyGrantedRoleGroups( $target, $role );
+            }
+
+            return $status;
         }
 
         if ( in_array( 'teacher', $actor->getGroups(), true ) && $role === 'editor' ) {
@@ -175,11 +175,20 @@ class SecureUniversityAuth {
             if ( !self::userCanManageSection( $actor, $section ) ) {
                 return Status::newFatal( 'secureuniversityauth-role-sectiondenied' );
             }
-            $target->addGroup( 'student' );
-            $target->addGroup( 'editor' );
-            self::addSection( $state, 'editorSections', $target->getName(), $section );
-            self::saveState( $state );
-            return Status::newGood();
+
+            $status = self::updateState( function ( array $state ) use ( $target, $section ) {
+                self::addSection( $state, 'editorSections', $target->getName(), $section );
+
+                return [
+                    'status' => Status::newGood(),
+                    'data' => $state,
+                ];
+            } );
+            if ( $status->isOK() ) {
+                self::applyGrantedRoleGroups( $target, 'editor' );
+            }
+
+            return $status;
         }
 
         return Status::newFatal( 'secureuniversityauth-role-accessdenied' );
@@ -195,8 +204,10 @@ class SecureUniversityAuth {
             return Status::newFatal( 'secureuniversityauth-role-usernotfound' );
         }
 
-        $state = self::loadState();
         $section = self::normalizeSection( $section );
+        if ( !in_array( $role, [ 'teacher', 'editor' ], true ) ) {
+            return Status::newFatal( 'secureuniversityauth-role-badrole' );
+        }
         $bucket = $role === 'teacher' ? 'teacherSections' : 'editorSections';
 
         if ( !self::isGlobalAdmin( $actor ) ) {
@@ -205,15 +216,26 @@ class SecureUniversityAuth {
             }
         }
 
-        self::removeSection( $state, $bucket, $target->getName(), $section );
-        if ( $role === 'editor' && count( self::getSectionsForUserName( $state, 'editorSections', $target->getName() ) ) === 0 ) {
-            $target->removeGroup( 'editor' );
+        $status = self::updateState( function ( array $state ) use ( $target, $role, $section, $bucket ) {
+            self::removeSection( $state, $bucket, $target->getName(), $section );
+            $removeGroup = '';
+            if ( $role === 'editor' && count( self::getSectionsForUserName( $state, 'editorSections', $target->getName() ) ) === 0 ) {
+                $removeGroup = 'editor';
+            }
+            if ( $role === 'teacher' && count( self::getSectionsForUserName( $state, 'teacherSections', $target->getName() ) ) === 0 ) {
+                $removeGroup = 'teacher';
+            }
+
+            return [
+                'status' => Status::newGood( [ 'removeGroup' => $removeGroup ] ),
+                'data' => $state,
+            ];
+        } );
+        if ( $status->isOK() && isset( $status->value['removeGroup'] ) && $status->value['removeGroup'] !== '' ) {
+            $target->removeGroup( $status->value['removeGroup'] );
         }
-        if ( $role === 'teacher' && count( self::getSectionsForUserName( $state, 'teacherSections', $target->getName() ) ) === 0 ) {
-            $target->removeGroup( 'teacher' );
-        }
-        self::saveState( $state );
-        return Status::newGood();
+
+        return $status;
     }
 
     public static function userCanManageSection( User $user, $section ) {
@@ -228,11 +250,16 @@ class SecureUniversityAuth {
         if ( self::isGlobalAdmin( $user ) ) {
             return true;
         }
-        if ( $title->getNamespace() !== NS_MAIN ) {
-            return true;
-        }
 
         $groups = $user->getGroups();
+        if ( !in_array( 'teacher', $groups, true ) && !in_array( 'editor', $groups, true ) ) {
+            return false;
+        }
+
+        if ( $title->getNamespace() !== NS_MAIN ) {
+            return false;
+        }
+
         if ( in_array( 'teacher', $groups, true ) ) {
             return self::titleMatchesAnySection( $title, self::getSectionsFor( $user, 'teacherSections' ) );
         }
@@ -256,58 +283,104 @@ class SecureUniversityAuth {
         if ( !$title ) {
             return Status::newFatal( 'secureuniversityauth-suggestion-badtitle' );
         }
+        if ( !self::titleMatchesSection( $title, $section ) ) {
+            return Status::newFatal( 'secureuniversityauth-suggestion-sectionmismatch' );
+        }
 
-        $store = self::loadSuggestions();
-        $id = $store['nextId'];
-        $store['nextId']++;
-        $store['items'][] = [
-            'id' => $id,
-            'page' => $title->getPrefixedText(),
-            'section' => $section,
-            'text' => $text,
-            'status' => 'pending',
-            'author' => $user->isLoggedIn() ? $user->getName() : 'Anonymous',
-            'createdAt' => gmdate( 'c' ),
-            'reviewer' => '',
-            'reviewedAt' => '',
-        ];
-        self::saveSuggestions( $store );
+        return self::updateSuggestions( function ( array $store ) use ( $title, $section, $text, $user ) {
+            $id = $store['nextId'];
+            $store['nextId']++;
+            $store['items'][] = [
+                'id' => $id,
+                'page' => $title->getPrefixedText(),
+                'section' => $section,
+                'text' => $text,
+                'status' => 'pending',
+                'author' => $user->isLoggedIn() ? $user->getName() : 'Anonymous',
+                'createdAt' => gmdate( 'c' ),
+                'reviewer' => '',
+                'reviewedAt' => '',
+            ];
 
-        return Status::newGood( $id );
+            return [
+                'status' => Status::newGood( $id ),
+                'data' => $store,
+            ];
+        } );
     }
 
     public static function reviewSuggestion( User $reviewer, $id, $decision ) {
-        $store = self::loadSuggestions();
-        foreach ( $store['items'] as &$item ) {
-            if ( intval( $item['id'] ) !== intval( $id ) ) {
-                continue;
-            }
-            if ( $item['status'] !== 'pending' ) {
-                return Status::newFatal( 'secureuniversityauth-suggestion-alreadyreviewed' );
-            }
-            if ( !self::userCanManageSection( $reviewer, $item['section'] ) ) {
-                return Status::newFatal( 'secureuniversityauth-suggestion-sectiondenied' );
-            }
-
-            if ( $decision === 'approve' ) {
-                $status = self::applySuggestionToPage( $reviewer, $item );
-                if ( !$status->isOK() ) {
-                    return $status;
+        return self::updateSuggestions( function ( array $store ) use ( $reviewer, $id, $decision ) {
+            foreach ( $store['items'] as $index => $item ) {
+                if ( intval( $item['id'] ) !== intval( $id ) ) {
+                    continue;
                 }
-                $item['status'] = 'approved';
-            } elseif ( $decision === 'reject' ) {
-                $item['status'] = 'rejected';
-            } else {
-                return Status::newFatal( 'secureuniversityauth-suggestion-baddecision' );
+                if ( $item['status'] !== 'pending' ) {
+                    return [
+                        'status' => Status::newFatal( 'secureuniversityauth-suggestion-alreadyreviewed' ),
+                        'data' => $store,
+                        'save' => false,
+                    ];
+                }
+
+                $title = Title::newFromText( $item['page'], NS_MAIN );
+                if ( !$title ) {
+                    return [
+                        'status' => Status::newFatal( 'secureuniversityauth-suggestion-badtitle' ),
+                        'data' => $store,
+                        'save' => false,
+                    ];
+                }
+                if ( !self::titleMatchesSection( $title, $item['section'] ) ) {
+                    return [
+                        'status' => Status::newFatal( 'secureuniversityauth-suggestion-sectionmismatch' ),
+                        'data' => $store,
+                        'save' => false,
+                    ];
+                }
+                if ( !self::userCanManageSection( $reviewer, $item['section'] ) ) {
+                    return [
+                        'status' => Status::newFatal( 'secureuniversityauth-suggestion-sectiondenied' ),
+                        'data' => $store,
+                        'save' => false,
+                    ];
+                }
+
+                if ( $decision === 'approve' ) {
+                    $status = self::applySuggestionToPage( $reviewer, $item );
+                    if ( !$status->isOK() ) {
+                        return [
+                            'status' => $status,
+                            'data' => $store,
+                            'save' => false,
+                        ];
+                    }
+                    $store['items'][$index]['status'] = 'approved';
+                } elseif ( $decision === 'reject' ) {
+                    $store['items'][$index]['status'] = 'rejected';
+                } else {
+                    return [
+                        'status' => Status::newFatal( 'secureuniversityauth-suggestion-baddecision' ),
+                        'data' => $store,
+                        'save' => false,
+                    ];
+                }
+
+                $store['items'][$index]['reviewer'] = $reviewer->getName();
+                $store['items'][$index]['reviewedAt'] = gmdate( 'c' );
+
+                return [
+                    'status' => Status::newGood(),
+                    'data' => $store,
+                ];
             }
 
-            $item['reviewer'] = $reviewer->getName();
-            $item['reviewedAt'] = gmdate( 'c' );
-            self::saveSuggestions( $store );
-            return Status::newGood();
-        }
-
-        return Status::newFatal( 'secureuniversityauth-suggestion-notfound' );
+            return [
+                'status' => Status::newFatal( 'secureuniversityauth-suggestion-notfound' ),
+                'data' => $store,
+                'save' => false,
+            ];
+        } );
     }
 
     public static function getStateForDisplay() {
@@ -389,11 +462,20 @@ class SecureUniversityAuth {
         if ( !$title ) {
             return Status::newFatal( 'secureuniversityauth-suggestion-badtitle' );
         }
+        if ( !self::titleMatchesSection( $title, $item['section'] ) ) {
+            return Status::newFatal( 'secureuniversityauth-suggestion-sectionmismatch' );
+        }
 
         $page = WikiPage::factory( $title );
         $oldContent = $page->getContent();
         $oldText = $oldContent ? (string)ContentHandler::getContentText( $oldContent ) : '';
-        $block = "\n\n== Утверждённая предложенная правка ==\n" .
+        $marker = self::suggestionMarker( $item['id'] );
+        if ( strpos( $oldText, $marker ) !== false ) {
+            return Status::newGood();
+        }
+
+        $block = "\n\n" . $marker . "\n" .
+            "== Утверждённая предложенная правка ==\n" .
             "Секция: " . $item['section'] . "\n\n" .
             $item['text'] . "\n";
         $newText = rtrim( $oldText ) . $block;
@@ -410,6 +492,27 @@ class SecureUniversityAuth {
         );
     }
 
+    private static function applyGrantedRoleGroups( User $target, $role ) {
+        if ( $role === 'student' ) {
+            self::removeGroups( $target, [ 'teacher', 'editor', 'globaladmin', 'sysop' ] );
+            $target->addGroup( 'student' );
+        } elseif ( $role === 'teacher' ) {
+            $target->addGroup( 'student' );
+            $target->addGroup( 'teacher' );
+        } elseif ( $role === 'globaladmin' ) {
+            $target->addGroup( 'student' );
+            $target->addGroup( 'globaladmin' );
+            $target->addGroup( 'sysop' );
+        } elseif ( $role === 'editor' ) {
+            $target->addGroup( 'student' );
+            $target->addGroup( 'editor' );
+        }
+    }
+
+    private static function suggestionMarker( $id ) {
+        return '<!-- SecureUniversityAuth suggestion #' . intval( $id ) . ' -->';
+    }
+
     private static function dataFile( $name ) {
         global $wgSecureUniversityAuthDataDir;
         $dir = $wgSecureUniversityAuthDataDir ?: '/var/www/secureauth';
@@ -421,6 +524,15 @@ class SecureUniversityAuth {
 
     private static function loadState() {
         $state = self::readJsonFile( self::dataFile( 'roles.json' ) );
+        return self::normalizeStateStore( $state );
+    }
+
+    private static function loadSuggestions() {
+        $store = self::readJsonFile( self::dataFile( 'suggestions.json' ) );
+        return self::normalizeSuggestionsStore( $store );
+    }
+
+    private static function normalizeStateStore( array $state ) {
         return [
             'teacherSections' => isset( $state['teacherSections'] ) && is_array( $state['teacherSections'] )
                 ? $state['teacherSections'] : [],
@@ -429,32 +541,98 @@ class SecureUniversityAuth {
         ];
     }
 
-    private static function saveState( array $state ) {
-        self::writeJsonFile( self::dataFile( 'roles.json' ), $state );
-    }
-
-    private static function loadSuggestions() {
-        $store = self::readJsonFile( self::dataFile( 'suggestions.json' ) );
+    private static function normalizeSuggestionsStore( array $store ) {
         return [
             'nextId' => isset( $store['nextId'] ) ? intval( $store['nextId'] ) : 1,
             'items' => isset( $store['items'] ) && is_array( $store['items'] ) ? $store['items'] : [],
         ];
     }
 
-    private static function saveSuggestions( array $store ) {
-        self::writeJsonFile( self::dataFile( 'suggestions.json' ), $store );
+    private static function updateState( callable $callback ) {
+        return self::updateJsonFile( 'roles.json', [ __CLASS__, 'normalizeStateStore' ], $callback );
+    }
+
+    private static function updateSuggestions( callable $callback ) {
+        return self::updateJsonFile( 'suggestions.json', [ __CLASS__, 'normalizeSuggestionsStore' ], $callback );
     }
 
     private static function readJsonFile( $file ) {
         if ( !is_file( $file ) ) {
             return [];
         }
-        $decoded = json_decode( file_get_contents( $file ), true );
+        $handle = fopen( $file, 'r' );
+        if ( !$handle ) {
+            return [];
+        }
+        if ( !flock( $handle, LOCK_SH ) ) {
+            fclose( $handle );
+            return [];
+        }
+        $contents = stream_get_contents( $handle );
+        flock( $handle, LOCK_UN );
+        fclose( $handle );
+
+        $decoded = json_decode( $contents, true );
         return is_array( $decoded ) ? $decoded : [];
     }
 
-    private static function writeJsonFile( $file, array $data ) {
-        file_put_contents( $file, json_encode( $data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT ) );
+    private static function updateJsonFile( $name, callable $normalizer, callable $callback ) {
+        $file = self::dataFile( $name );
+        $handle = fopen( $file, 'c+' );
+        if ( !$handle ) {
+            return Status::newFatal( 'secureuniversityauth-storage-error' );
+        }
+        if ( !flock( $handle, LOCK_EX ) ) {
+            fclose( $handle );
+            return Status::newFatal( 'secureuniversityauth-storage-error' );
+        }
+
+        rewind( $handle );
+        $decoded = json_decode( stream_get_contents( $handle ), true );
+        $data = call_user_func( $normalizer, is_array( $decoded ) ? $decoded : [] );
+        $result = $callback( $data );
+
+        if ( !is_array( $result ) || !isset( $result['status'] ) || !isset( $result['data'] ) ) {
+            flock( $handle, LOCK_UN );
+            fclose( $handle );
+            return Status::newFatal( 'secureuniversityauth-storage-error' );
+        }
+
+        $save = !isset( $result['save'] ) || $result['save'];
+        if ( $save && !self::writeJsonToLockedHandle( $handle, $result['data'] ) ) {
+            flock( $handle, LOCK_UN );
+            fclose( $handle );
+            return Status::newFatal( 'secureuniversityauth-storage-error' );
+        }
+
+        flock( $handle, LOCK_UN );
+        fclose( $handle );
+
+        return $result['status'];
+    }
+
+    private static function writeJsonToLockedHandle( $handle, array $data ) {
+        $encoded = json_encode( $data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT );
+        if ( $encoded === false ) {
+            return false;
+        }
+        $encoded .= "\n";
+
+        if ( !ftruncate( $handle, 0 ) ) {
+            return false;
+        }
+        rewind( $handle );
+
+        $remaining = $encoded;
+        while ( $remaining !== '' ) {
+            $written = fwrite( $handle, $remaining );
+            if ( $written === false || $written === 0 ) {
+                return false;
+            }
+            $remaining = substr( $remaining, $written );
+        }
+
+        return fflush( $handle );
     }
 
     private static function addSection( array &$state, $bucket, $username, $section ) {
@@ -489,14 +667,19 @@ class SecureUniversityAuth {
     }
 
     private static function titleMatchesAnySection( Title $title, array $sections ) {
-        $page = str_replace( '_', ' ', $title->getText() );
         foreach ( $sections as $section ) {
-            $section = self::normalizeSection( $section );
-            if ( $page === $section || strpos( $page, $section . '/' ) === 0 ) {
+            if ( self::titleMatchesSection( $title, $section ) ) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static function titleMatchesSection( Title $title, $section ) {
+        $page = str_replace( '_', ' ', $title->getText() );
+        $section = self::normalizeSection( $section );
+
+        return $section !== '' && ( $page === $section || strpos( $page, $section . '/' ) === 0 );
     }
 
     private static function removeGroups( User $user, array $groups ) {
