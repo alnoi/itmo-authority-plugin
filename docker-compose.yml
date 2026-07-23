@@ -1,0 +1,41 @@
+services:
+  mediawiki:
+    build: .
+    container_name: wiki_mediawiki_130
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - mariadb
+      - mock-myitmo
+    volumes:
+      - ./mediawiki/LocalSettings.php:/var/www/html/LocalSettings.php
+      - ./extensions/SecureUniversityAuth:/var/www/html/extensions/SecureUniversityAuth
+      - ./data/secureauth:/var/www/secureauth
+      - mediawiki_images:/var/www/html/images
+
+  mock-myitmo:
+    image: php:7.4.24-apache
+    container_name: wiki_mock_myitmo
+    restart: unless-stopped
+    ports:
+      - "8081:80"
+    volumes:
+      - ./mock-myitmo:/var/www/html:ro
+
+  mariadb:
+    image: mariadb:10.4.25
+    container_name: wiki_mariadb_104
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: mediawiki
+      MYSQL_USER: wiki
+      MYSQL_PASSWORD: wiki_password
+      MYSQL_ROOT_PASSWORD: root_password
+    volumes:
+      - mariadb_data:/var/lib/mysql
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+
+volumes:
+  mariadb_data:
+  mediawiki_images:

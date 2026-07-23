@@ -1,0 +1,27 @@
+{
+    "nextId": 3,
+    "items": [
+        {
+            "id": 1,
+            "page": "DiscreteMath\/Intro",
+            "section": "DiscreteMath",
+            "text": "Добавить вводную страницу секции DiscreteMath и ссылку на материалы по теории графов.",
+            "status": "approved",
+            "author": "Anonymous",
+            "createdAt": "2026-06-23T01:55:06+00:00",
+            "reviewer": "AndreyTeacherCandidate",
+            "reviewedAt": "2026-06-23T01:55:06+00:00"
+        },
+        {
+            "id": 2,
+            "page": "DiscreteMath\/GraphTheory",
+            "section": "DiscreteMath",
+            "text": "Добавить краткое определение графа и базовые понятия: вершина, ребро, путь, связность.",
+            "status": "approved",
+            "author": "PetrStudent",
+            "createdAt": "2026-06-29T12:55:36+00:00",
+            "reviewer": "AndreyTeacherCandidate",
+            "reviewedAt": "2026-06-29T13:04:25+00:00"
+        }
+    ]
+}

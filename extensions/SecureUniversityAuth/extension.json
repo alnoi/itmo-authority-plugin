@@ -1,0 +1,38 @@
+{
+  "name": "SecureUniversityAuth",
+  "version": "0.1.0",
+  "author": [
+    "ITMO Wiki Auth PoC Team"
+  ],
+  "descriptionmsg": "secureuniversityauth-desc",
+  "license-name": "MIT",
+  "type": "other",
+  "AutoloadClasses": {
+    "SecureUniversityAuth": "src/SecureUniversityAuth.php",
+    "SecureUniversityAuthHooks": "src/Hooks.php",
+    "SpecialUniversityLogin": "src/SpecialUniversityLogin.php",
+    "SpecialUniversityAuthCallback": "src/SpecialUniversityAuthCallback.php",
+    "SpecialUniversityRoles": "src/SpecialUniversityRoles.php",
+    "SpecialUniversitySuggestions": "src/SpecialUniversitySuggestions.php"
+  },
+  "SpecialPages": {
+    "UniversityLogin": "SpecialUniversityLogin",
+    "UniversityAuthCallback": "SpecialUniversityAuthCallback",
+    "UniversityRoles": "SpecialUniversityRoles",
+    "UniversitySuggestions": "SpecialUniversitySuggestions"
+  },
+  "Hooks": {
+    "BeforePageDisplay": [
+      "SecureUniversityAuthHooks::onBeforePageDisplay"
+    ],
+    "getUserPermissionsErrors": [
+      "SecureUniversityAuthHooks::onGetUserPermissionsErrors"
+    ]
+  },
+  "MessagesDirs": {
+    "SecureUniversityAuth": [
+      "i18n"
+    ]
+  },
+  "manifest_version": 1
+}
