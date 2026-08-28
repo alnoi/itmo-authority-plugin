@@ -2,6 +2,7 @@
 
 class SecureUniversityAuth {
     const OAUTH_SESSION_KEY = 'SecureUniversityAuthOAuth';
+    private static $lastUserCreateError = '';
 
     public static function buildAuthorizationUrl( WebRequest $request ) {
         global $wgSecureUniversityAuthAuthUrl, $wgSecureUniversityAuthClientId,
@@ -34,7 +35,8 @@ class SecureUniversityAuth {
 
     public static function completeLogin( WebRequest $request, IContextSource $context ) {
         global $wgSecureUniversityAuthTokenUrl, $wgSecureUniversityAuthUserInfoUrl,
-            $wgSecureUniversityAuthClientId, $wgSecureUniversityAuthRedirectUri;
+            $wgSecureUniversityAuthClientId, $wgSecureUniversityAuthClientSecret,
+            $wgSecureUniversityAuthRedirectUri;
 
         $saved = $request->getSession()->get( self::OAUTH_SESSION_KEY );
         if ( !is_array( $saved ) || $request->getVal( 'state' ) !== $saved['state'] ) {
@@ -46,27 +48,42 @@ class SecureUniversityAuth {
             return Status::newFatal( 'secureuniversityauth-callback-nocode' );
         }
 
-        $tokenBody = Http::post(
+        $tokenPostData = [
+            'grant_type' => 'authorization_code',
+            'client_id' => $wgSecureUniversityAuthClientId,
+            'redirect_uri' => $wgSecureUniversityAuthRedirectUri,
+            'code' => $code,
+            'code_verifier' => $saved['verifier'],
+        ];
+        if ( isset( $wgSecureUniversityAuthClientSecret ) && $wgSecureUniversityAuthClientSecret !== '' ) {
+            $tokenPostData['client_secret'] = $wgSecureUniversityAuthClientSecret;
+        }
+
+        $tokenRequest = MWHttpRequest::factory(
             $wgSecureUniversityAuthTokenUrl,
             [
                 'timeout' => 10,
-                'postData' => [
-                    'grant_type' => 'authorization_code',
-                    'client_id' => $wgSecureUniversityAuthClientId,
-                    'redirect_uri' => $wgSecureUniversityAuthRedirectUri,
-                    'code' => $code,
-                    'code_verifier' => $saved['verifier'],
-                ],
+                'method' => 'POST',
+                'postData' => http_build_query( $tokenPostData, '', '&' ),
             ],
             __METHOD__
         );
-        if ( $tokenBody === false ) {
-            return Status::newFatal( 'secureuniversityauth-callback-tokenfailed' );
+        $tokenRequest->setHeader( 'Content-Type', 'application/x-www-form-urlencoded' );
+        $tokenStatus = $tokenRequest->execute();
+        $tokenBody = $tokenRequest->getContent();
+        if ( !$tokenStatus->isOK() ) {
+            return Status::newFatal(
+                'secureuniversityauth-callback-tokenfailed',
+                self::formatOAuthDebugError( $tokenRequest, $tokenBody )
+            );
         }
 
         $token = json_decode( $tokenBody, true );
         if ( !is_array( $token ) || !isset( $token['access_token'] ) ) {
-            return Status::newFatal( 'secureuniversityauth-callback-badtokenresponse' );
+            return Status::newFatal(
+                'secureuniversityauth-callback-badtokenresponse',
+                self::formatOAuthDebugError( $tokenRequest, $tokenBody )
+            );
         }
 
         $userInfoRequest = MWHttpRequest::factory(
@@ -88,7 +105,10 @@ class SecureUniversityAuth {
 
         $user = self::getOrCreateUserFromProfile( $profile );
         if ( !$user ) {
-            return Status::newFatal( 'secureuniversityauth-callback-createfailed' );
+            return Status::newFatal(
+                'secureuniversityauth-callback-createfailed',
+                self::$lastUserCreateError !== '' ? self::$lastUserCreateError : 'unknown error'
+            );
         }
 
         self::applyLoginRole( $user, $profile );
@@ -397,8 +417,20 @@ class SecureUniversityAuth {
     }
 
     private static function getOrCreateUserFromProfile( array $profile ) {
-        $rawName = isset( $profile['preferred_username'] ) ? $profile['preferred_username'] : $profile['sub'];
-        $user = self::getOrCreateUserByName( $rawName, isset( $profile['name'] ) ? $profile['name'] : '' );
+        self::$lastUserCreateError = '';
+        $realName = isset( $profile['name'] ) ? $profile['name'] : '';
+        $rawName = self::chooseProfileUserName( $profile );
+        $user = self::getOrCreateUserByName( $rawName, $realName );
+        if ( !$user ) {
+            $firstError = self::$lastUserCreateError;
+            $fallbackName = 'ItmoUser_' . substr( sha1( $profile['sub'] ), 0, 12 );
+            $user = self::getOrCreateUserByName( $fallbackName, $realName );
+            if ( !$user ) {
+                self::$lastUserCreateError = $firstError . '; fallback failed: ' .
+                    self::$lastUserCreateError . '; profile keys: ' . implode( ',', array_keys( $profile ) );
+                return null;
+            }
+        }
         if ( $user && isset( $profile['email'] ) ) {
             $user->setEmail( $profile['email'] );
             $user->saveSettings();
@@ -407,9 +439,16 @@ class SecureUniversityAuth {
     }
 
     private static function getOrCreateUserByName( $username, $realName = '' ) {
-        $username = self::normalizeUserName( $username );
+        $rawUsername = $username;
+        $username = self::normalizeUserName( $rawUsername );
+        if ( strlen( $username ) > 255 ) {
+            $username = substr( $username, 0, 255 );
+        }
+
         $user = User::newFromName( $username, 'creatable' );
         if ( !$user ) {
+            self::$lastUserCreateError = 'invalid wiki username; raw=' .
+                self::debugValue( $rawUsername ) . '; normalized=' . self::debugValue( $username );
             return null;
         }
 
@@ -425,8 +464,20 @@ class SecureUniversityAuth {
         $user = User::createNew( $username, $params );
         if ( $user ) {
             $user->load();
+        } else {
+            self::$lastUserCreateError = 'User::createNew failed; raw=' .
+                self::debugValue( $rawUsername ) . '; normalized=' . self::debugValue( $username );
         }
         return $user;
+    }
+
+    private static function chooseProfileUserName( array $profile ) {
+        foreach ( [ 'preferred_username', 'nickname', 'email', 'name', 'sub' ] as $field ) {
+            if ( isset( $profile[$field] ) && trim( strval( $profile[$field] ) ) !== '' ) {
+                return $profile[$field];
+            }
+        }
+        return $profile['sub'];
     }
 
     private static function applyLoginRole( User $user, array $profile ) {
@@ -702,6 +753,36 @@ class SecureUniversityAuth {
             $username = 'ItmoUser' . substr( sha1( microtime( true ) ), 0, 8 );
         }
         return ucfirst( $username );
+    }
+
+    private static function formatOAuthDebugError( MWHttpRequest $request, $body ) {
+        $httpStatus = $request->getStatus();
+        $prefix = $httpStatus ? 'HTTP ' . intval( $httpStatus ) . ': ' : '';
+        $decoded = json_decode( $body, true );
+
+        if ( is_array( $decoded ) ) {
+            foreach ( [ 'access_token', 'refresh_token', 'id_token', 'client_secret', 'code' ] as $key ) {
+                if ( isset( $decoded[$key] ) ) {
+                    $decoded[$key] = '[redacted]';
+                }
+            }
+            $encoded = json_encode( $decoded, JSON_UNESCAPED_UNICODE );
+            return $prefix . ( $encoded !== false ? $encoded : 'unprintable JSON response' );
+        }
+
+        $body = trim( preg_replace( '/\s+/', ' ', strval( $body ) ) );
+        if ( $body === '' ) {
+            return $prefix . 'empty response';
+        }
+        return $prefix . substr( $body, 0, 500 );
+    }
+
+    private static function debugValue( $value ) {
+        $value = trim( preg_replace( '/\s+/', ' ', strval( $value ) ) );
+        if ( strlen( $value ) > 120 ) {
+            return substr( $value, 0, 120 ) . '...';
+        }
+        return $value;
     }
 
     private static function randomBase64Url( $bytes ) {

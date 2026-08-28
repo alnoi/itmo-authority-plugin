@@ -28,7 +28,7 @@ $wgSitename = "WikiAuthPoC";
 $wgScriptPath = "";
 
 ## The protocol and server name to use in fully-qualified URLs
-$wgServer = "http://localhost:8080";
+$wgServer = getenv( 'MEDIAWIKI_PUBLIC_URL' ) ?: "http://localhost:8080";
 
 ## The URL path to static resources (images, scripts, etc.)
 $wgResourceBasePath = $wgScriptPath;
@@ -136,14 +136,16 @@ wfLoadExtension( 'SecureUniversityAuth' );
 
 # SecureUniversityAuth PoC permissions.
 $wgSecureUniversityAuthDataDir = "/var/www/secureauth";
-$wgSecureUniversityAuthClientId = "wiki-mediawiki-local";
-$wgSecureUniversityAuthScopes = "openid profile email roles";
-$wgSecureUniversityAuthAuthUrl = "http://localhost:8081/auth/realms/itmo/protocol/openid-connect/auth";
-$wgSecureUniversityAuthTokenUrl = "http://mock-myitmo/auth/realms/itmo/protocol/openid-connect/token";
-$wgSecureUniversityAuthUserInfoUrl = "http://mock-myitmo/auth/realms/itmo/protocol/openid-connect/userinfo";
-$wgSecureUniversityAuthRedirectUri = "http://localhost:8080/index.php/Special:UniversityAuthCallback";
+$wgSecureUniversityAuthClientId = getenv( 'SECURE_UNIVERSITY_AUTH_CLIENT_ID' ) ?: "nerc-wiki";
+$wgSecureUniversityAuthClientSecret = getenv( 'SECURE_UNIVERSITY_AUTH_CLIENT_SECRET' ) ?: "";
+$wgSecureUniversityAuthScopes = getenv( 'SECURE_UNIVERSITY_AUTH_SCOPES' ) ?: "openid profile email";
+$wgSecureUniversityAuthAuthUrl = getenv( 'SECURE_UNIVERSITY_AUTH_AUTH_URL' ) ?: "https://nerc.itmo.ru/teaching/auth/realms/master/protocol/openid-connect/auth";
+$wgSecureUniversityAuthTokenUrl = getenv( 'SECURE_UNIVERSITY_AUTH_TOKEN_URL' ) ?: "https://nerc.itmo.ru/teaching/auth/realms/master/protocol/openid-connect/token";
+$wgSecureUniversityAuthUserInfoUrl = getenv( 'SECURE_UNIVERSITY_AUTH_USERINFO_URL' ) ?: "https://nerc.itmo.ru/teaching/auth/realms/master/protocol/openid-connect/userinfo";
+$wgSecureUniversityAuthRedirectUri = getenv( 'SECURE_UNIVERSITY_AUTH_REDIRECT_URI' ) ?: $wgServer . "/index.php/Special:UniversityAuthCallback";
 
 $wgGroupPermissions['*']['read'] = true;
+$wgGroupPermissions['*']['createaccount'] = false;
 $wgGroupPermissions['*']['edit'] = false;
 $wgGroupPermissions['*']['createpage'] = false;
 $wgGroupPermissions['*']['createtalk'] = false;

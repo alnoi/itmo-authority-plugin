@@ -3,8 +3,17 @@ services:
     build: .
     container_name: wiki_mediawiki_130
     restart: unless-stopped
+    environment:
+      MEDIAWIKI_PUBLIC_URL: ${MEDIAWIKI_PUBLIC_URL:-http://localhost:8080}
+      SECURE_UNIVERSITY_AUTH_CLIENT_ID: ${SECURE_UNIVERSITY_AUTH_CLIENT_ID:-nerc-wiki}
+      SECURE_UNIVERSITY_AUTH_CLIENT_SECRET: ${SECURE_UNIVERSITY_AUTH_CLIENT_SECRET:-}
+      SECURE_UNIVERSITY_AUTH_SCOPES: ${SECURE_UNIVERSITY_AUTH_SCOPES:-openid profile email}
+      SECURE_UNIVERSITY_AUTH_AUTH_URL: ${SECURE_UNIVERSITY_AUTH_AUTH_URL:-https://nerc.itmo.ru/teaching/auth/realms/master/protocol/openid-connect/auth}
+      SECURE_UNIVERSITY_AUTH_TOKEN_URL: ${SECURE_UNIVERSITY_AUTH_TOKEN_URL:-https://nerc.itmo.ru/teaching/auth/realms/master/protocol/openid-connect/token}
+      SECURE_UNIVERSITY_AUTH_USERINFO_URL: ${SECURE_UNIVERSITY_AUTH_USERINFO_URL:-https://nerc.itmo.ru/teaching/auth/realms/master/protocol/openid-connect/userinfo}
+      SECURE_UNIVERSITY_AUTH_REDIRECT_URI: ${SECURE_UNIVERSITY_AUTH_REDIRECT_URI:-http://localhost:8080/index.php/Special:UniversityAuthCallback}
     ports:
-      - "8080:80"
+      - "0.0.0.0:8080:80"
     depends_on:
       - mariadb
       - mock-myitmo

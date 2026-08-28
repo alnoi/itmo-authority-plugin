@@ -7,16 +7,42 @@ class SecureUniversityAuthHooks {
         $rolesUrl = SpecialPage::getTitleFor( 'UniversityRoles' )->getLocalURL();
         $suggestionsUrl = SpecialPage::getTitleFor( 'UniversitySuggestions' )->getLocalURL();
 
+        if ( self::isCoreLoginOrCreateAccountPage( $out->getTitle() ) ) {
+            $out->redirect( $loginUrl );
+            return true;
+        }
+
         $out->addHTML(
             '<div style="padding: 8px; background: #eef; border: 1px solid #99c; margin-bottom: 10px;">' .
             '<strong>SecureUniversityAuth</strong>: ' .
             htmlspecialchars( SecureUniversityAuth::getRoleLabel( $user ) ) .
-            ' | <a href="' . htmlspecialchars( $loginUrl ) . '">вход через MyITMO</a>' .
+            ' | <a href="' . htmlspecialchars( $loginUrl ) . '">вход через ItmoID</a>' .
             ' | <a href="' . htmlspecialchars( $suggestionsUrl ) . '">предложить правку</a>' .
             ' | <a href="' . htmlspecialchars( $rolesUrl ) . '">роли</a>' .
             '</div>'
         );
 
+        return true;
+    }
+
+    public static function onPersonalUrls( &$personalUrls, &$title, SkinTemplate $skin ) {
+        $loginUrl = SpecialPage::getTitleFor( 'UniversityLogin' )->getLocalURL();
+
+        unset( $personalUrls['createaccount'] );
+
+        foreach ( [ 'login', 'login-private' ] as $key ) {
+            if ( isset( $personalUrls[$key] ) ) {
+                $personalUrls[$key]['text'] = 'Войти через ItmoID';
+                $personalUrls[$key]['href'] = $loginUrl;
+            }
+        }
+
+        return true;
+    }
+
+    public static function onSpecialPageInitList( &$list ) {
+        $list['Userlogin'] = 'SpecialUniversityLogin';
+        $list['CreateAccount'] = 'SpecialUniversityLogin';
         return true;
     }
 
@@ -35,5 +61,14 @@ class SecureUniversityAuthHooks {
         }
 
         return true;
+    }
+
+    private static function isCoreLoginOrCreateAccountPage( Title $title ) {
+        if ( !$title->isSpecialPage() ) {
+            return false;
+        }
+
+        list( $specialName, ) = SpecialPageFactory::resolveAlias( $title->getDBkey() );
+        return in_array( $specialName, [ 'Userlogin', 'CreateAccount' ], true );
     }
 }

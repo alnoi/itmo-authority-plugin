@@ -25,6 +25,12 @@
     "BeforePageDisplay": [
       "SecureUniversityAuthHooks::onBeforePageDisplay"
     ],
+    "PersonalUrls": [
+      "SecureUniversityAuthHooks::onPersonalUrls"
+    ],
+    "SpecialPage_initList": [
+      "SecureUniversityAuthHooks::onSpecialPageInitList"
+    ],
     "getUserPermissionsErrors": [
       "SecureUniversityAuthHooks::onGetUserPermissionsErrors"
     ]
