@@ -143,9 +143,14 @@ $wgSecureUniversityAuthAuthUrl = getenv( 'SECURE_UNIVERSITY_AUTH_AUTH_URL' ) ?: 
 $wgSecureUniversityAuthTokenUrl = getenv( 'SECURE_UNIVERSITY_AUTH_TOKEN_URL' ) ?: "https://nerc.itmo.ru/teaching/auth/realms/master/protocol/openid-connect/token";
 $wgSecureUniversityAuthUserInfoUrl = getenv( 'SECURE_UNIVERSITY_AUTH_USERINFO_URL' ) ?: "https://nerc.itmo.ru/teaching/auth/realms/master/protocol/openid-connect/userinfo";
 $wgSecureUniversityAuthRedirectUri = getenv( 'SECURE_UNIVERSITY_AUTH_REDIRECT_URI' ) ?: $wgServer . "/index.php/Special:UniversityAuthCallback";
+$wgSecureUniversityAuthLegacyMediaWikiLogin = !in_array(
+	strtolower( trim( strval( getenv( 'SECURE_UNIVERSITY_AUTH_LEGACY_MEDIAWIKI_LOGIN' ) ?: '1' ) ) ),
+	[ '0', 'false', 'no', 'off' ],
+	true
+);
 
 $wgGroupPermissions['*']['read'] = true;
-$wgGroupPermissions['*']['createaccount'] = false;
+$wgGroupPermissions['*']['createaccount'] = $wgSecureUniversityAuthLegacyMediaWikiLogin;
 $wgGroupPermissions['*']['edit'] = false;
 $wgGroupPermissions['*']['createpage'] = false;
 $wgGroupPermissions['*']['createtalk'] = false;

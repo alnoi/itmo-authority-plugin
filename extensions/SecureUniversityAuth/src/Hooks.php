@@ -7,7 +7,7 @@ class SecureUniversityAuthHooks {
         $rolesUrl = SpecialPage::getTitleFor( 'UniversityRoles' )->getLocalURL();
         $suggestionsUrl = SpecialPage::getTitleFor( 'UniversitySuggestions' )->getLocalURL();
 
-        if ( self::isCoreLoginOrCreateAccountPage( $out->getTitle() ) ) {
+        if ( !self::useLegacyMediaWikiLogin() && self::isCoreLoginOrCreateAccountPage( $out->getTitle() ) ) {
             $out->redirect( $loginUrl );
             return true;
         }
@@ -28,6 +28,15 @@ class SecureUniversityAuthHooks {
     public static function onPersonalUrls( &$personalUrls, &$title, SkinTemplate $skin ) {
         $loginUrl = SpecialPage::getTitleFor( 'UniversityLogin' )->getLocalURL();
 
+        if ( self::useLegacyMediaWikiLogin() ) {
+            $personalUrls['universitylogin'] = [
+                'text' => 'Войти через ItmoID',
+                'href' => $loginUrl,
+                'active' => false,
+            ];
+            return true;
+        }
+
         unset( $personalUrls['createaccount'] );
 
         foreach ( [ 'login', 'login-private' ] as $key ) {
@@ -41,6 +50,10 @@ class SecureUniversityAuthHooks {
     }
 
     public static function onSpecialPageInitList( &$list ) {
+        if ( self::useLegacyMediaWikiLogin() ) {
+            return true;
+        }
+
         $list['Userlogin'] = 'SpecialUniversityLogin';
         $list['CreateAccount'] = 'SpecialUniversityLogin';
         return true;
@@ -70,5 +83,22 @@ class SecureUniversityAuthHooks {
 
         list( $specialName, ) = SpecialPageFactory::resolveAlias( $title->getDBkey() );
         return in_array( $specialName, [ 'Userlogin', 'CreateAccount' ], true );
+    }
+
+    private static function useLegacyMediaWikiLogin() {
+        global $wgSecureUniversityAuthLegacyMediaWikiLogin;
+
+        if ( !isset( $wgSecureUniversityAuthLegacyMediaWikiLogin ) ) {
+            return true;
+        }
+        if ( is_bool( $wgSecureUniversityAuthLegacyMediaWikiLogin ) ) {
+            return $wgSecureUniversityAuthLegacyMediaWikiLogin;
+        }
+
+        return !in_array(
+            strtolower( trim( strval( $wgSecureUniversityAuthLegacyMediaWikiLogin ) ) ),
+            [ '0', 'false', 'no', 'off' ],
+            true
+        );
     }
 }

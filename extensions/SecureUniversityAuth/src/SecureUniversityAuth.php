@@ -103,7 +103,7 @@ class SecureUniversityAuth {
             return Status::newFatal( 'secureuniversityauth-callback-baduserinfo' );
         }
 
-        $user = self::getOrCreateUserFromProfile( $profile );
+        $user = self::getOrCreateUserFromProfile( $profile, $context->getUser() );
         if ( !$user ) {
             return Status::newFatal(
                 'secureuniversityauth-callback-createfailed',
@@ -416,11 +416,40 @@ class SecureUniversityAuth {
         return self::getSectionsForUserName( $state, $bucket, $user->getName() );
     }
 
-    private static function getOrCreateUserFromProfile( array $profile ) {
+    private static function getOrCreateUserFromProfile( array $profile, User $currentUser = null ) {
         self::$lastUserCreateError = '';
         $realName = isset( $profile['name'] ) ? $profile['name'] : '';
-        $rawName = self::chooseProfileUserName( $profile );
-        $user = self::getOrCreateUserByName( $rawName, $realName );
+
+        $user = self::getBoundUserFromProfile( $profile );
+        if ( $user ) {
+            self::updateUserFromProfile( $user, $profile );
+            return $user;
+        }
+
+        $user = self::getExistingUserFromProfileNames( $profile );
+        if ( !$user ) {
+            $user = self::getExistingUserFromProfileRealName( $profile );
+        }
+        if ( $user ) {
+            self::rememberBoundUserName( $profile, $user->getName() );
+            self::updateUserFromProfile( $user, $profile );
+            return $user;
+        }
+
+        if ( $currentUser && $currentUser->isLoggedIn() ) {
+            self::rememberBoundUserName( $profile, $currentUser->getName() );
+            self::updateUserFromProfile( $currentUser, $profile );
+            return $currentUser;
+        }
+
+        $user = null;
+        foreach ( self::profileUserNameCandidates( $profile ) as $rawName ) {
+            $user = self::getOrCreateUserByName( $rawName, $realName );
+            if ( $user ) {
+                break;
+            }
+        }
+
         if ( !$user ) {
             $firstError = self::$lastUserCreateError;
             $fallbackName = 'ItmoUser_' . substr( sha1( $profile['sub'] ), 0, 12 );
@@ -431,10 +460,9 @@ class SecureUniversityAuth {
                 return null;
             }
         }
-        if ( $user && isset( $profile['email'] ) ) {
-            $user->setEmail( $profile['email'] );
-            $user->saveSettings();
-        }
+
+        self::rememberBoundUserName( $profile, $user->getName() );
+        self::updateUserFromProfile( $user, $profile );
         return $user;
     }
 
@@ -471,13 +499,180 @@ class SecureUniversityAuth {
         return $user;
     }
 
-    private static function chooseProfileUserName( array $profile ) {
-        foreach ( [ 'preferred_username', 'nickname', 'email', 'name', 'sub' ] as $field ) {
-            if ( isset( $profile[$field] ) && trim( strval( $profile[$field] ) ) !== '' ) {
-                return $profile[$field];
+    private static function getExistingUserFromProfileNames( array $profile ) {
+        foreach ( self::profileUserNameCandidates( $profile ) as $rawName ) {
+            $username = self::normalizeUserName( $rawName );
+            if ( strlen( $username ) > 255 ) {
+                $username = substr( $username, 0, 255 );
+            }
+
+            $user = User::newFromName( $username, 'valid' );
+            if ( !$user ) {
+                continue;
+            }
+
+            $user->load();
+            if ( $user->isLoggedIn() ) {
+                return $user;
             }
         }
-        return $profile['sub'];
+
+        return null;
+    }
+
+    private static function getExistingUserFromProfileRealName( array $profile ) {
+        foreach ( self::profileRealNameCandidates( $profile ) as $realName ) {
+            $userIds = self::findUserIdsByRealName( $realName );
+            if ( count( $userIds ) !== 1 ) {
+                continue;
+            }
+
+            $user = User::newFromId( intval( $userIds[0] ) );
+            if ( !$user ) {
+                continue;
+            }
+
+            $user->load();
+            if ( $user->isLoggedIn() ) {
+                return $user;
+            }
+        }
+
+        return null;
+    }
+
+    private static function profileUserNameCandidates( array $profile ) {
+        $names = [];
+        foreach ( [ 'preferred_username', 'nickname', 'email', 'name', 'sub' ] as $field ) {
+            if ( isset( $profile[$field] ) && trim( strval( $profile[$field] ) ) !== '' ) {
+                $names[] = $profile[$field];
+            }
+        }
+        if ( count( $names ) === 0 ) {
+            $names[] = $profile['sub'];
+        }
+        return array_values( array_unique( $names ) );
+    }
+
+    private static function profileRealNameCandidates( array $profile ) {
+        $names = [];
+        foreach ( [ 'name', 'real_name' ] as $field ) {
+            if ( isset( $profile[$field] ) && trim( strval( $profile[$field] ) ) !== '' ) {
+                $names[] = trim( strval( $profile[$field] ) );
+            }
+        }
+        if ( isset( $profile['given_name'] ) && isset( $profile['family_name'] ) ) {
+            $givenName = trim( strval( $profile['given_name'] ) );
+            $familyName = trim( strval( $profile['family_name'] ) );
+            if ( $givenName !== '' && $familyName !== '' ) {
+                $names[] = $givenName . ' ' . $familyName;
+                $names[] = $familyName . ' ' . $givenName;
+            }
+        }
+
+        return array_values( array_unique( $names ) );
+    }
+
+    private static function findUserIdsByRealName( $realName ) {
+        $realName = trim( strval( $realName ) );
+        if ( $realName === '' ) {
+            return [];
+        }
+
+        $dbType = defined( 'DB_REPLICA' ) ? constant( 'DB_REPLICA' ) : constant( 'DB_SLAVE' );
+        $dbr = wfGetDB( $dbType );
+        $res = $dbr->select(
+            'user',
+            [ 'user_id' ],
+            [ 'user_real_name' => $realName ],
+            __METHOD__,
+            [ 'LIMIT' => 2 ]
+        );
+
+        $userIds = [];
+        foreach ( $res as $row ) {
+            $userIds[] = intval( $row->user_id );
+        }
+
+        return $userIds;
+    }
+
+    private static function getBoundUserFromProfile( array $profile ) {
+        $boundName = self::getBoundUserName( $profile );
+        if ( $boundName === '' ) {
+            return null;
+        }
+
+        $user = User::newFromName( $boundName, 'valid' );
+        if ( !$user ) {
+            return null;
+        }
+
+        $user->load();
+        return $user->isLoggedIn() ? $user : null;
+    }
+
+    private static function getBoundUserName( array $profile ) {
+        $bindings = self::loadIdentityBindings();
+        foreach ( self::identityBindingKeys( $profile ) as $key ) {
+            if ( isset( $bindings[$key] ) && trim( strval( $bindings[$key] ) ) !== '' ) {
+                return $bindings[$key];
+            }
+        }
+        return '';
+    }
+
+    private static function rememberBoundUserName( array $profile, $username ) {
+        $keys = self::identityBindingKeys( $profile );
+        if ( count( $keys ) === 0 ) {
+            return;
+        }
+
+        self::updateIdentityBindings( function ( array $bindings ) use ( $keys, $username ) {
+            foreach ( $keys as $key ) {
+                $bindings[$key] = $username;
+            }
+
+            return [
+                'status' => Status::newGood(),
+                'data' => $bindings,
+            ];
+        } );
+    }
+
+    private static function identityBindingKeys( array $profile ) {
+        $keys = [];
+        foreach ( [ 'sub', 'email' ] as $field ) {
+            if ( isset( $profile[$field] ) && trim( strval( $profile[$field] ) ) !== '' ) {
+                $value = trim( strval( $profile[$field] ) );
+                if ( $field === 'email' ) {
+                    $value = strtolower( $value );
+                }
+                $keys[] = $field . ':' . $value;
+            }
+        }
+        return array_values( array_unique( $keys ) );
+    }
+
+    private static function updateUserFromProfile( User $user, array $profile ) {
+        $changed = false;
+
+        if ( isset( $profile['email'] ) && trim( strval( $profile['email'] ) ) !== '' &&
+            $user->getEmail() !== $profile['email']
+        ) {
+            $user->setEmail( $profile['email'] );
+            $changed = true;
+        }
+        if ( isset( $profile['name'] ) && trim( strval( $profile['name'] ) ) !== '' &&
+            $user->getRealName() !== $profile['name']
+        ) {
+            $user->setRealName( $profile['name'] );
+            $changed = true;
+        }
+
+        if ( $changed ) {
+            $user->saveSettings();
+        }
     }
 
     private static function applyLoginRole( User $user, array $profile ) {
@@ -583,6 +778,11 @@ class SecureUniversityAuth {
         return self::normalizeSuggestionsStore( $store );
     }
 
+    private static function loadIdentityBindings() {
+        $bindings = self::readJsonFile( self::dataFile( 'identities.json' ) );
+        return self::normalizeIdentityBindingsStore( $bindings );
+    }
+
     private static function normalizeStateStore( array $state ) {
         return [
             'teacherSections' => isset( $state['teacherSections'] ) && is_array( $state['teacherSections'] )
@@ -599,12 +799,27 @@ class SecureUniversityAuth {
         ];
     }
 
+    private static function normalizeIdentityBindingsStore( array $bindings ) {
+        $normalized = [];
+        foreach ( $bindings as $key => $username ) {
+            if ( !is_string( $key ) || trim( strval( $username ) ) === '' ) {
+                continue;
+            }
+            $normalized[$key] = trim( strval( $username ) );
+        }
+        return $normalized;
+    }
+
     private static function updateState( callable $callback ) {
         return self::updateJsonFile( 'roles.json', [ __CLASS__, 'normalizeStateStore' ], $callback );
     }
 
     private static function updateSuggestions( callable $callback ) {
         return self::updateJsonFile( 'suggestions.json', [ __CLASS__, 'normalizeSuggestionsStore' ], $callback );
+    }
+
+    private static function updateIdentityBindings( callable $callback ) {
+        return self::updateJsonFile( 'identities.json', [ __CLASS__, 'normalizeIdentityBindingsStore' ], $callback );
     }
 
     private static function readJsonFile( $file ) {

@@ -14,6 +14,7 @@ Proof of concept для вики-конспектов на MediaWiki с авто
 - Управление ролями через `Special:UniversityRoles`.
 - Предложения правок через `Special:UniversitySuggestions`.
 - Проверка прав по секциям: учитель и редактор могут работать только в назначенных секциях.
+- Обратная совместимость со стандартным входом MediaWiki 1.30: `Special:UserLogin` и `Special:CreateAccount` могут работать рядом с ItmoID.
 - Dev seed базы данных, чтобы после clone можно было поднять уже готовое demo-состояние.
 
 ## Архитектура
@@ -31,6 +32,7 @@ Proof of concept для вики-конспектов на MediaWiki с авто
 - `mediawiki/LocalSettings.php` - настройки MediaWiki и прав.
 - `db/init/001-mediawiki.sql` - SQL dump demo-базы.
 - `data/secureauth/roles.json` - назначения секций для учителей и редакторов.
+- `data/secureauth/identities.json` - привязки ItmoID-профилей к wiki-пользователям.
 - `data/secureauth/suggestions.json` - предложения правок и их статусы.
 
 ## Быстрый старт
@@ -68,6 +70,22 @@ docker compose up -d --build
 
 Команда `down -v` удаляет локальную базу и volume с картинками, поэтому используй ее только для dev reset.
 
+## Режим совместимости с NEERC MediaWiki
+
+На `neerc.ifmo.ru/wiki` используется стандартная MediaWiki 1.30.0: в списке спецстраниц доступны обычные `Служебная:Вход` и `Служебная:Создать учётную запись`, а вход идет через стандартную форму MediaWiki.
+
+По умолчанию проект оставляет этот legacy-вход включенным:
+
+```env
+SECURE_UNIVERSITY_AUTH_LEGACY_MEDIAWIKI_LOGIN=1
+```
+
+В этом режиме `Special:UserLogin` и `Special:CreateAccount` не перехватываются расширением, а ItmoID доступен отдельной ссылкой `Special:UniversityLogin` и пунктом персонального меню. Если нужен строгий ItmoID-only режим, поставь:
+
+```env
+SECURE_UNIVERSITY_AUTH_LEGACY_MEDIAWIKI_LOGIN=0
+```
+
 ## Demo-пользователи MyITMO
 
 На странице входа mock MyITMO покажет кнопки пользователей:
@@ -90,6 +108,26 @@ Mock MyITMO возвращает профиль через `userinfo` с пол�
 - `itmo_role`
 
 Обычные пользователи приходят с `itmo_role = student`. Только `ItmoAdmin` приходит с `itmo_role = globaladmin`, чтобы можно было первично раздать роли внутри wiki.
+
+## Обратная совместимость с существующими пользователями
+
+Если пользователь уже залогинен в MediaWiki старым способом и проходит вход через ItmoID, расширение привязывает пришедшие из ItmoID идентификаторы (`sub` и email) к текущему wiki-пользователю. Эта привязка сохраняется в:
+
+```text
+data/secureauth/identities.json
+```
+
+После этого повторные входы через ItmoID будут открывать тот же wiki-аккаунт, даже если имя из `preferred_username` отличается от старого локального имени. Это сохраняет историю правок, группы и назначения секций у уже существующих аккаунтов.
+
+Для старых NEERC-аккаунтов, где в таблице `user` часто пустой `user_email`, расширение также пытается найти существующего пользователя по `user_real_name`. Матч применяется только когда реальное имя из ItmoID совпало ровно с одним пользователем в базе, чтобы не привязать профиль к чужому аккаунту при совпадениях.
+
+Проверить resolver можно maintenance-smoke-тестом:
+
+```bash
+docker compose exec mediawiki php extensions/SecureUniversityAuth/maintenance/testIdentityResolution.php
+```
+
+Тест проверяет, что уникальный `user_real_name` подхватывает существующего пользователя, неоднозначный `user_real_name` не привязывается, а неизвестное реальное имя не даёт ложного совпадения.
 
 ## Роли
 
@@ -235,7 +273,7 @@ data/secureauth/roles.json
 data/secureauth/suggestions.json
 ```
 
-MariaDB хранит wiki-страницы, пользователей, историю и MediaWiki-группы. JSON-файлы хранят привязку ролей к предметным секциям и очередь предложений правок.
+MariaDB хранит wiki-страницы, пользователей, историю и MediaWiki-группы. JSON-файлы хранят привязку ItmoID к wiki-пользователям, привязку ролей к предметным секциям и очередь предложений правок.
 
 ## Mock MyITMO API
 

@@ -12,6 +12,7 @@ services:
       SECURE_UNIVERSITY_AUTH_TOKEN_URL: ${SECURE_UNIVERSITY_AUTH_TOKEN_URL:-https://nerc.itmo.ru/teaching/auth/realms/master/protocol/openid-connect/token}
       SECURE_UNIVERSITY_AUTH_USERINFO_URL: ${SECURE_UNIVERSITY_AUTH_USERINFO_URL:-https://nerc.itmo.ru/teaching/auth/realms/master/protocol/openid-connect/userinfo}
       SECURE_UNIVERSITY_AUTH_REDIRECT_URI: ${SECURE_UNIVERSITY_AUTH_REDIRECT_URI:-http://localhost:8080/index.php/Special:UniversityAuthCallback}
+      SECURE_UNIVERSITY_AUTH_LEGACY_MEDIAWIKI_LOGIN: ${SECURE_UNIVERSITY_AUTH_LEGACY_MEDIAWIKI_LOGIN:-1}
     ports:
       - "0.0.0.0:8080:80"
     depends_on:
